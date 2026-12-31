@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Physio-Duplex | 生理感知构音障碍全双工语音大模型交互演示</title>
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+  <!-- Sticky Top Nav -->
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a href="#top" class="brand">
+        <span class="brand-dot"></span>
+        <span class="brand-name">Physio-Duplex</span>
+        <span class="brand-tag">Interactive Demo</span>
+      </a>
+      <nav class="nav-links">
+        <a href="#simulator">边听边转写演示</a>
+        <a href="#benchmarks">准确率与模型对比</a>
+        <a href="#gallery">五级严重度对比</a>
+        <a href="#probing">32层生理探测</a>
+        <a href="#architecture">方法架构</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero Section -->
+    <section class="hero">
+      <div class="container">
+        <div class="hero-pill">Audio LLM × Biomedical Signal Processing · Full-Duplex Streaming</div>
+        <h1 class="hero-title">Physio-Duplex：生理感知构音障碍全双工语音大模型</h1>
+        <p class="hero-sub">
+          揭示语义音频大模型顶层生理衰减规律，通过块因果动态 SE 跨层生理门控与轻量残差适配，在推理期零手工 DSP 开销下统一实现<strong>防误抢话全双工轮次控制</strong>、<strong>无幻觉流式识别</strong>与<strong>五级临床严重度诊断</strong>。
+        </p>
+
+        <!-- 4 Headline KPI Cards -->
+        <div class="kpi-grid">
+          <div class="kpi-card kpi-emerald">
+            <div class="kpi-label">五级严重度诊断准确率</div>
+            <div class="kpi-value">97.89%</div>
+            <div class="kpi-delta">Macro-F1 96.13% · 较零样本 <strong>+86.14 pp</strong></div>
+          </div>
+          <div class="kpi-card kpi-blue">
+            <div class="kpi-label">构音障碍二分类准确率</div>
+            <div class="kpi-value">98.37%</div>
+            <div class="kpi-delta">ROC-AUC 0.9969 · 较零样本 <strong>+63.13 pp</strong></div>
+          </div>
+          <div class="kpi-card kpi-teal">
+            <div class="kpi-label">构音障碍误抢话率 (FIR)</div>
+            <div class="kpi-value">6.69%</div>
+            <div class="kpi-delta">较 Freeze-Omni (14.15%) <strong>相对降 52.7%</strong></div>
+          </div>
+          <div class="kpi-card kpi-amber">
+            <div class="kpi-label">全双工流式 WER (纯净 / +10 dB)</div>
+            <div class="kpi-value">20.7% / 31.8%</div>
+            <div class="kpi-delta">较顶层切分 <strong>-4.63 / -7.39 pp</strong> · 单块 0.040 ms</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 1: Live Listen-and-Transcribe Interactive Simulator -->
+    <section id="simulator" class="section">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <span class="section-kicker">LIVE STREAMING SIMULATOR</span>
+            <h2>边听边转写：五级严重度全双工流式交互对比</h2>
+            <p class="section-desc">
+              点击下方任意临床严重度样例并播放音频，实时观察 <strong>VAD-300ms</strong>、<strong>Freeze-Omni (L32 顶层)</strong> 与 <strong>Physio-Duplex (本文跨层门控)</strong> 在句中病理停顿处的抢话/保持判定、SE-Gate 动态层权重路由，以及下游 7B 模型<strong>动态流式转写与幻觉抑制</strong>效果。
+            </p>
+          </div>
+        </div>
+
+        <!-- Sample & Noise Controls -->
+        <div class="sim-controls-card">
+          <div class="control-row">
+            <div class="control-label">选择临床严重度样例：</div>
+            <div id="samplePills" class="pill-group"></div>
+          </div>
+          <div class="control-row control-row-split">
+            <div class="control-left">
+              <span class="control-label">声学环境：</span>
+              <div class="seg-toggle" id="noiseToggle">
+                <button class="seg-btn active" data-mode="clean">纯净临床语音 (Clean)</button>
+                <button class="seg-btn" data-mode="noisy">+10 dB 临床噪声 (Pink + 工频)</button>
+              </div>
+            </div>
+            <div class="control-right">
+              <button id="playBtn" class="btn-primary">
+                <span id="playIcon">▶</span> <span id="playText">播放并实时转写</span>
+              </button>
+              <button id="resetBtn" class="btn-ghost" title="重头播放">↺ 重置</button>
+              <select id="speedSelect" class="speed-select" aria-label="播放倍速">
+                <option value="0.75">0.75× 慢速</option>
+                <option value="1" selected>1.0× 原速</option>
+                <option value="1.25">1.25× 加速</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Timeline & Biomarker Strip -->
+          <div class="meta-strip">
+            <div class="time-readout">
+              <span id="curTime">0.0s</span> / <span id="totTime">0.0s</span>
+              <span class="sep">·</span>
+              <span id="stateBadge" class="state-badge state-idle">待播放</span>
+            </div>
+            <div id="bioStrip" class="bio-strip"></div>
+          </div>
+          <audio id="audioPlayer" preload="auto"></audio>
+        </div>
+
+        <!-- Synchronized Real-Time Visualization Grid -->
+        <div class="sim-viz-grid">
+          <!-- Left: 2-Track Waveform + Causal Turn-Taking Probability Canvas -->
+          <div class="panel-card">
+            <div class="panel-head">
+              <div>
+                <h3>实时声学波形 &amp; 因果神经轮次概率 P(EOT)</h3>
+                <span class="panel-hint">点击波形任意位置可跳转进度；琥珀色阴影代表句中病理停顿带</span>
+              </div>
+              <div class="legend-inline">
+                <span class="lg-item"><i class="dot dot-red"></i>Freeze-Omni P(EOT)</span>
+                <span class="lg-item"><i class="dot dot-green"></i>Physio-Duplex P(EOT)</span>
+                <span class="lg-item"><i class="dot dot-amber"></i>句中停顿 P(HOLD)</span>
+              </div>
+            </div>
+            <canvas id="timelineCanvas" class="viz-canvas" height="270"></canvas>
+          </div>
+
+          <!-- Right: Live 8-Layer SE-Gate Animated Weights -->
+          <div class="panel-card">
+            <div class="panel-head">
+              <div>
+                <h3>动态 SE-Gate 8 层实时路由权重</h3>
+                <span class="panel-hint">停顿瞬间自发聚焦 L4–L16 生理层，抑制顶层 L32</span>
+              </div>
+            </div>
+            <canvas id="gateCanvas" class="viz-canvas" height="200"></canvas>
+            <div class="gate-summary">
+              <div class="gate-stat">
+                <span class="gs-label">中浅生理层 (L4–L16)</span>
+                <span id="physioWtVal" class="gs-val text-emerald">--%</span>
+              </div>
+              <div class="gate-stat">
+                <span class="gs-label">深层语义层 (L28–L32)</span>
+                <span id="semWtVal" class="gs-val text-blue">--%</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Dynamic Live Streaming Transcription Comparison -->
+        <div class="ref-bar">
+          <div class="ref-left">
+            <span class="ref-tag">真值参考 (Ground Truth)</span>
+            <span id="refText" class="ref-sentence"></span>
+          </div>
+          <div class="ref-right">
+            <span class="ref-sev-label">真实严重度：</span>
+            <span id="refSevBadge" class="sev-badge"></span>
+          </div>
+        </div>
+
+        <div class="transcript-grid">
+          <!-- Card 1: Classical VAD-300ms -->
+          <div class="tr-card tr-vad">
+            <div class="tr-head">
+              <div>
+                <div class="tr-title">传统能量 VAD-300ms + 7B</div>
+                <div class="tr-sub">固定静音阈值切分（易碎切爆发幻觉）</div>
+              </div>
+              <div class="tr-badges">
+                <span id="vadFiBadge" class="badge-metric badge-red">误打断 0</span>
+                <span id="vadWerBadge" class="badge-metric badge-neutral">WER --%</span>
+              </div>
+            </div>
+            <div id="vadStatus" class="tr-status status-idle">等待音频流输入...</div>
+            <div id="vadText" class="tr-output"></div>
+          </div>
+
+          <!-- Card 2: Freeze-Omni L32 -->
+          <div class="tr-card tr-fo">
+            <div class="tr-head">
+              <div>
+                <div class="tr-title">Freeze-Omni (L32 顶层) + 7B</div>
+                <div class="tr-sub">顶层生理衰减导致长停顿连续误抢话</div>
+              </div>
+              <div class="tr-badges">
+                <span id="foFiBadge" class="badge-metric badge-red">误打断 0</span>
+                <span id="foWerBadge" class="badge-metric badge-neutral">WER --%</span>
+              </div>
+            </div>
+            <div id="foStatus" class="tr-status status-idle">等待音频流输入...</div>
+            <div id="foText" class="tr-output"></div>
+          </div>
+
+          <!-- Card 3: Physio-Duplex (Ours) -->
+          <div class="tr-card tr-ours">
+            <div class="tr-head">
+              <div>
+                <div class="tr-title">Physio-Duplex (本文完整框架)</div>
+                <div class="tr-sub">跨层生理门控保持话权 · 零 DSP 流式推理</div>
+              </div>
+              <div class="tr-badges">
+                <span id="pdFiBadge" class="badge-metric badge-green">误打断 0</span>
+                <span id="pdWerBadge" class="badge-metric badge-green">WER --%</span>
+              </div>
+            </div>
+            <div id="pdStatus" class="tr-status status-idle">等待音频流输入...</div>
+            <div id="pdText" class="tr-output"></div>
+            <div class="tr-diag-row">
+              <span class="diag-k">7B 五级诊断：</span>
+              <span id="pdDiagVal" class="diag-v">--</span>
+              <span class="diag-sep">|</span>
+              <span class="diag-k">零样本基线：</span>
+              <span id="zsDiagVal" class="diag-v">--</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 2: Model Accuracy & Full-Duplex Performance Benchmarks -->
+    <section id="benchmarks" class="section section-alt">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <span class="section-kicker">MODEL ACCURACY &amp; BENCHMARKS</span>
+            <h2>模型准确率与全双工性能全面对比</h2>
+            <p class="section-desc">
+              在 TORGO 临床独立测试集（N=1,660）上，全面对比 <strong>Zero-Shot 7B</strong>、<strong>Standard LoRA</strong>、<strong>Bio-Prompt LoRA（离线 DSP）</strong>、<strong>经典 VAD</strong>、<strong>Freeze-Omni (L32)</strong> 与 <strong>Physio-Duplex (本文)</strong> 的临床诊断准确率、流式词错率与全双工轮次指标。
+            </p>
+          </div>
+        </div>
+
+        <!-- Tabs for Benchmark Visuals -->
+        <div class="tab-bar" id="benchTabs">
+          <button class="tab-btn active" data-tab="acc">① 临床诊断准确率对比</button>
+          <button class="tab-btn" data-tab="wer">② 全双工流式 WER（纯净 &amp; 噪声）</button>
+          <button class="tab-btn" data-tab="pareto">③ 交互式 Pareto 阈值调节 &amp; 消融</button>
+        </div>
+
+        <!-- Tab 1: Accuracy Comparison -->
+        <div id="tab-acc" class="tab-panel active">
+          <div class="bench-grid-2">
+            <div class="panel-card">
+              <div class="panel-head">
+                <div>
+                  <h3>7B 音频大模型临床诊断准确率 &amp; Macro-F1 对比</h3>
+                  <span class="panel-hint">仅微调 0.27% 参数、推理零手工 DSP，五级严重度准确率达 97.89%</span>
+                </div>
+              </div>
+              <canvas id="accChartCanvas" class="viz-canvas" height="290"></canvas>
+            </div>
+            <div class="panel-card">
+              <div class="panel-head">
+                <div>
+                  <h3>零样本临床盲区 vs. Physio-Duplex 准确率跃升</h3>
+                  <span class="panel-hint">通用 7B 零样本特异度仅 5.54%（94.46% 健康语句被误诊为病理）</span>
+                </div>
+              </div>
+              <div class="acc-compare-list">
+                <div class="acc-row">
+                  <div class="acc-row-top">
+                    <span>五级严重度准确率 (5-Class Acc)</span>
+                    <span><b class="text-muted">11.75%</b> → <b class="text-emerald">97.89%</b> (+86.14 pp)</span>
+                  </div>
+                  <div class="bar-pair">
+                    <div class="bar-bg"><div class="bar-fill bar-slate" style="width:11.75%"></div></div>
+                    <div class="bar-bg"><div class="bar-fill bar-emerald" style="width:97.89%"></div></div>
+                  </div>
+                </div>
+                <div class="acc-row">
+                  <div class="acc-row-top">
+                    <span>五级严重度 Macro-F1</span>
+                    <span><b class="text-muted">13.45%</b> → <b class="text-emerald">96.13%</b> (+82.68 pp)</span>
+                  </div>
+                  <div class="bar-pair">
+                    <div class="bar-bg"><div class="bar-fill bar-slate" style="width:13.45%"></div></div>
+                    <div class="bar-bg"><div class="bar-fill bar-emerald" style="width:96.13%"></div></div>
+                  </div>
+                </div>
+                <div class="acc-row">
+                  <div class="acc-row-top">
+                    <span>构音障碍二分类准确率 (Binary Acc)</span>
+                    <span><b class="text-muted">35.24%</b> → <b class="text-emerald">98.37%</b> (+63.13 pp)</span>
+                  </div>
+                  <div class="bar-pair">
+                    <div class="bar-bg"><div class="bar-fill bar-slate" style="width:35.24%"></div></div>
+                    <div class="bar-bg"><div class="bar-fill bar-emerald" style="width:98.37%"></div></div>
+                  </div>
+                </div>
+                <div class="acc-row">
+                  <div class="acc-row-top">
+                    <span>构音障碍判别 ROC-AUC</span>
+                    <span><b class="text-muted">79.35%</b> → <b class="text-emerald">99.69%</b> (+20.34 pp)</span>
+                  </div>
+                  <div class="bar-pair">
+                    <div class="bar-bg"><div class="bar-fill bar-slate" style="width:79.35%"></div></div>
+                    <div class="bar-bg"><div class="bar-fill bar-emerald" style="width:99.69%"></div></div>
+                  </div>
+                </div>
+                <div class="acc-row">
+                  <div class="acc-row-top">
+                    <span>全双工 HOLD-vs-EOT 停顿判别 AUC</span>
+                    <span><b class="text-red">98.06%</b> (Freeze-Omni) → <b class="text-emerald">99.12%</b></span>
+                  </div>
+                  <div class="bar-pair">
+                    <div class="bar-bg"><div class="bar-fill bar-red" style="width:98.06%"></div></div>
+                    <div class="bar-bg"><div class="bar-fill bar-emerald" style="width:99.12%"></div></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 2: Streaming WER Comparison -->
+        <div id="tab-wer" class="tab-panel">
+          <div class="bench-grid-2">
+            <div class="panel-card">
+              <div class="panel-head">
+                <div>
+                  <h3>五级严重度下全双工流式 WER 对比（越低越好）</h3>
+                  <span class="panel-hint">VAD 切分在中重度/重度爆发 233.5% / 179.9% 幻觉词错率</span>
+                </div>
+              </div>
+              <canvas id="werSevCanvas" class="viz-canvas" height="290"></canvas>
+            </div>
+            <div class="panel-card">
+              <div class="panel-head">
+                <div>
+                  <h3>纯净与 +10 dB 临床噪声下的边界降错增益</h3>
+                  <span class="panel-hint">Physio-Duplex 跨层切分 vs. Freeze-Omni 顶层切分（同 7B 骨干）</span>
+                </div>
+              </div>
+              <canvas id="werDumbbellCanvas" class="viz-canvas" height="290"></canvas>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 3: Interactive Pareto Slider & Ablation -->
+        <div id="tab-pareto" class="tab-panel">
+          <div class="bench-grid-2">
+            <div class="panel-card">
+              <div class="panel-head">
+                <div>
+                  <h3>交互式全双工延迟—误抢话率 Pareto 前沿</h3>
+                  <span class="panel-hint">拖动下方阈值 τ 与持续块数 k 滑块，实时对比各工作点</span>
+                </div>
+              </div>
+              <canvas id="paretoCanvas" class="viz-canvas" height="255"></canvas>
+              <div class="slider-box">
+                <div class="slider-item">
+                  <label>EOT 触发阈值 τ = <strong id="tauVal">0.70</strong></label>
+                  <input id="tauSlider" type="range" min="0" max="8" step="1" value="4" />
+                </div>
+                <div class="slider-item">
+                  <label>持续确认块数 k = <strong id="kVal">3</strong> (×100ms)</label>
+                  <input id="kSlider" type="range" min="1" max="5" step="1" value="3" />
+                </div>
+              </div>
+              <div id="paretoReadout" class="pareto-readout"></div>
+            </div>
+            <div class="panel-card">
+              <div class="panel-head">
+                <div>
+                  <h3>四步渐进消融实验（100 ms 严格块因果）</h3>
+                  <span class="panel-hint">逐步验证中浅层输入、动态 SE 门控、生理蒸馏与非对称损失的独立贡献</span>
+                </div>
+              </div>
+              <div class="table-wrap">
+                <table class="data-table compact-table">
+                  <thead>
+                    <tr>
+                      <th>消融配置</th>
+                      <th>全局 FIR</th>
+                      <th>构音 FIR</th>
+                      <th>全局延迟</th>
+                      <th>HOLD/EOT AUC</th>
+                    </tr>
+                  </thead>
+                  <tbody id="ablationBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Full 7B Benchmark Table -->
+        <div class="panel-card mt-20">
+          <div class="panel-head">
+            <div>
+              <h3>主对比实验总表：临床诊断准确率与全双工流式 ASR（TORGO Test N=1,660）</h3>
+              <span class="panel-hint">Oracle 表示无流式误切分干扰的完整语句评估上限</span>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>模型与流式切分方式</th>
+                  <th>可训练参数</th>
+                  <th>离线 DSP</th>
+                  <th>二分类 Acc</th>
+                  <th>五级 Acc / mF1</th>
+                  <th>构音 AUC</th>
+                  <th>全局 WER</th>
+                  <th>构音总 WER</th>
+                  <th>重度 WER</th>
+                </tr>
+              </thead>
+              <tbody id="mainBenchBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 3: Multi-Severity Audio Matrix -->
+    <section id="gallery" class="section">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <span class="section-kicker">MULTI-SEVERITY CASE GALLERY</span>
+            <h2>五级临床严重度全量对比画廊</h2>
+            <p class="section-desc">
+              横向对比从健康对照到重度构音障碍的 6 条真实临床测试语音。点击任意行右侧按钮即可一键载入顶部<strong>实时流式模拟器</strong>，体验逐块动态转写与门控动画。
+            </p>
+          </div>
+        </div>
+        <div class="panel-card">
+          <div class="table-wrap">
+            <table class="data-table gallery-table">
+              <thead>
+                <tr>
+                  <th>严重度 / 样例</th>
+                  <th>试听</th>
+                  <th>误打断 (VAD / Freeze / Ours)</th>
+                  <th>五级诊断 (零样本 vs. Ours)</th>
+                  <th>纯净 WER (Freeze → Ours)</th>
+                  <th>+10 dB 噪声 WER (Freeze → Ours)</th>
+                  <th>交互体验</th>
+                </tr>
+              </thead>
+              <tbody id="galleryBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 4: Interactive 32-Layer Probing Explorer -->
+    <section id="probing" class="section section-alt">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <span class="section-kicker">MECHANISTIC DISCOVERY</span>
+            <h2>交互式 32 层深层生理衰减机理探索器</h2>
+            <p class="section-desc">
+              在 TORGO 全量 4,148 条语音上对 32 层语义音频编码器与 24 层自监督编码器开展逐层探测：7 项发声生理指标在中浅层（L3–L17）高度可解码，而在顶层语义对齐阶段系统性衰减，降幅为自监督编码器的 <strong>1.93 倍</strong>。点击下方指标标签可自由开关曲线，悬停查看精确层数值。
+            </p>
+          </div>
+        </div>
+
+        <div class="bench-grid-2">
+          <div class="panel-card">
+            <div class="panel-head">
+              <div>
+                <h3>Qwen2-Audio 32 层各生理指标解码 R²</h3>
+                <span class="panel-hint">点击下方标签切换显示；虚线为语义词速对照（顶层单调升至 0.944）</span>
+              </div>
+            </div>
+            <div id="probeToggles" class="probe-toggles"></div>
+            <canvas id="probeCanvasA" class="viz-canvas" height="270"></canvas>
+            <div id="probeHoverA" class="hover-bar">鼠标悬停曲线查看对应编码层的精确 R² 数值</div>
+          </div>
+          <div class="panel-card">
+            <div class="panel-head">
+              <div>
+                <h3>语义大模型 vs. 自监督基座：7 项生医均值 R² &amp; 顶层 CKA</h3>
+                <span class="panel-hint">最后 4 层 CKA 从 0.626 骤升至 1.000，伴随 7 项生医均值降幅 -0.122 vs -0.063</span>
+              </div>
+            </div>
+            <canvas id="probeCanvasB" class="viz-canvas" height="308"></canvas>
+            <div id="probeHoverB" class="hover-bar">顶层降幅对比：Qwen2-Audio (-0.122) = 1.93× WavLM-Large (-0.063)</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 5: Pure Vector Architecture Diagram -->
+    <section id="architecture" class="section">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <span class="section-kicker">ARCHITECTURE</span>
+            <h2>Physio-Duplex 训练与流式全双工推理架构</h2>
+            <p class="section-desc">
+              训练阶段利用块因果动态 SE 门控融合 8 个多尺度隐藏层，联合生理多任务蒸馏与停顿非对称损失驱动三态神经轮次头，并以残差适配器增强 7B 大模型解码；推理阶段默认冻结并完全剥离辅助头与手工 DSP，实现亚毫秒级因果轮次控制。
+            </p>
+          </div>
+        </div>
+        <div class="panel-card arch-card">
+          <img src="assets/figures/fig1_pipeline_v4.svg" alt="Physio-Duplex 训练与流式全双工推理架构图" class="arch-svg" id="archImg" />
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <span>Physio-Duplex · Physiology-Aware Full-Duplex Speech LLM Interactive Demo</span>
+      <span>Evaluation Corpus: TORGO Dysarthric Speech Database (Test N=1,660)</span>
+    </div>
+  </footer>
+
+  <!-- Lightbox for Architecture SVG -->
+  <div id="lightbox" class="lightbox" aria-hidden="true">
+    <button id="lbClose" class="lb-close" aria-label="关闭放大图">✕</button>
+    <img src="assets/figures/fig1_pipeline_v4.svg" alt="放大架构图" class="lb-img" />
+  </div>
+
+  <script src="assets/app.js"></script>
+</body>
+</html>
