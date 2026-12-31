@@ -19,7 +19,7 @@
         <a href="#dialogue">双轨交替对话</a>
         <a href="#simulator">边听边转写演示</a>
         <a href="#benchmarks">准确率与模型对比</a>
-        <a href="#gallery">五级严重度对比</a>
+        <a href="#gallery">自然语速对比</a>
         <a href="#probing">32层生理探测</a>
         <a href="#architecture">方法架构</a>
       </nav>
@@ -70,8 +70,17 @@
             <span class="section-kicker">DUAL-TRACK FULL-DUPLEX DIALOGUE</span>
             <h2>全双工双轨交替对话演示（抢话撞车 vs. 礼貌交替）</h2>
             <p class="section-desc">
-              亲耳对比患者语音轨与 AI 助手语音轨的实时交互：<strong>Freeze-Omni (L32)</strong> 在句中病理停顿处误触发抢话，与患者后半句直接重叠撞车；<strong>Physio-Duplex</strong> 在中重度与重度两轮连续对话中稳健保持停顿、零撞车自然交替发言。
+              精选<strong>健康、轻度、中度</strong>三类自然日常语速（1.5–2.4 词/秒）真实语音，亲耳对比 <strong>Freeze-Omni (L32)</strong> 在句中自然停顿处误插嘴撞车与 <strong>Physio-Duplex</strong> 零撞车礼貌交替发言的直观差异。
             </p>
+          </div>
+        </div>
+
+        <div class="dlg-scenario-bar">
+          <span class="control-label">切换对话场景：</span>
+          <div id="dlgScenarioPills" class="pill-group">
+            <button class="sample-pill active" data-sc="moderate_multi">中度 · 双轮交替对话 (5.5s + 6.4s)</button>
+            <button class="sample-pill" data-sc="mild_single">轻度 · 句尾停顿对比 (7.2s)</button>
+            <button class="sample-pill" data-sc="typical_single">健康 · 日常停顿对比 (4.1s)</button>
           </div>
         </div>
 
@@ -81,11 +90,11 @@
             <div class="dlg-head">
               <div>
                 <div class="dlg-badge dlg-badge-red">❌ Freeze-Omni (L32 顶层基线) · 抢话撞车</div>
-                <h3>句中停顿误插嘴，双轨语音重叠 1.4s</h3>
+                <h3 id="dlgFoTitle">句中停顿误插嘴，双轨语音直接重叠撞车</h3>
               </div>
               <div class="dlg-actions">
                 <button id="dlgFoPlayBtn" class="btn-danger-sm">▶ 试听抢话撞车</button>
-                <span id="dlgFoTime" class="dlg-time">0.0s / 13.0s</span>
+                <span id="dlgFoTime" class="dlg-time">0.0s / 0.0s</span>
               </div>
             </div>
             <canvas id="dlgFoCanvas" class="viz-canvas" height="168"></canvas>
@@ -96,12 +105,12 @@
           <div class="panel-card dlg-card dlg-polite">
             <div class="dlg-head">
               <div>
-                <div class="dlg-badge dlg-badge-green">✅ Physio-Duplex (本文) · 两轮礼貌交替</div>
-                <h3>中重度 + 重度双轮交替，0 误抢话 · 0 撞车</h3>
+                <div class="dlg-badge dlg-badge-green">✅ Physio-Duplex (本文) · 礼貌交替</div>
+                <h3 id="dlgPdTitle">稳健保持句中停顿，0 误抢话 · 0 撞车</h3>
               </div>
               <div class="dlg-actions">
                 <button id="dlgPdPlayBtn" class="btn-primary-sm">▶ 试听礼貌交替</button>
-                <span id="dlgPdTime" class="dlg-time">0.0s / 26.7s</span>
+                <span id="dlgPdTime" class="dlg-time">0.0s / 0.0s</span>
               </div>
             </div>
             <canvas id="dlgPdCanvas" class="viz-canvas" height="168"></canvas>
@@ -119,9 +128,9 @@
         <div class="section-head">
           <div>
             <span class="section-kicker">LIVE STREAMING SIMULATOR</span>
-            <h2>边听边转写：五级严重度全双工流式交互对比</h2>
+            <h2>边听边转写：健康 / 轻度 / 中度全双工流式交互对比</h2>
             <p class="section-desc">
-              点击下方任意临床严重度样例并播放音频，实时观察 <strong>VAD-300ms</strong>、<strong>Freeze-Omni (L32 顶层)</strong> 与 <strong>Physio-Duplex (本文跨层门控)</strong> 在句中病理停顿处的抢话/保持判定、SE-Gate 动态层权重路由，以及下游 7B 模型<strong>动态流式转写与幻觉抑制</strong>效果。
+              点击下方任意自然语速样例（健康、轻度、中度）并播放音频，实时观察 <strong>VAD-300ms</strong>、<strong>Freeze-Omni (L32 顶层)</strong> 与 <strong>Physio-Duplex (本文跨层门控)</strong> 在句中停顿处的抢话/保持判定、SE-Gate 动态层权重路由，以及下游 7B 模型<strong>动态流式转写与幻觉抑制</strong>效果。
             </p>
           </div>
         </div>
@@ -478,10 +487,10 @@
       <div class="container">
         <div class="section-head">
           <div>
-            <span class="section-kicker">MULTI-SEVERITY CASE GALLERY</span>
-            <h2>五级临床严重度全量对比画廊</h2>
+            <span class="section-kicker">NATURAL SPEECH CASE GALLERY</span>
+            <h2>健康 / 轻度 / 中度自然语速对比画廊</h2>
             <p class="section-desc">
-              横向对比从健康对照到重度构音障碍的 6 条真实临床测试语音。点击任意行右侧按钮即可一键载入顶部<strong>实时流式模拟器</strong>，体验逐块动态转写与门控动画。
+              横向对比健康对照、轻度与中度构音障碍的 5 条自然日常语速测试语音（1.5–2.4 词/秒）。点击任意行右侧按钮即可一键载入上方<strong>实时流式模拟器</strong>，体验逐块动态转写与门控动画。
             </p>
           </div>
         </div>

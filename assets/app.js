@@ -31,7 +31,8 @@
 
   let DATA = null;
   let DIALOGUE = null;
-  let curSampleIdx = 3; // default: utt_02915 (moderate-severe flagship)
+  let curDlgScenario = "moderate_multi";
+  let curSampleIdx = 3; // default: utt_03928 (natural moderate 5.5s)
   let noiseMode = "clean"; // 'clean' | 'noisy'
   let isPlaying = false;
   let hasStartedPlayback = false;
@@ -176,12 +177,11 @@
     const container = $("samplePills");
     container.innerHTML = "";
     const labels = [
-      "健康 (Typical · 4.2s)",
-      "轻度 (Mild · 6.0s)",
-      "中度 (Moderate · 9.3s)",
-      "中重度 (Mod-Sev · 9.6s · 旗舰)",
-      "重度 I (Severe · 8.3s)",
-      "重度 II (Severe · 8.0s)",
+      "健康 · 日常停顿 (4.1s · 2.4词/s)",
+      "轻度 I · 句中停顿 (6.0s)",
+      "轻度 II · 句尾停顿 (7.2s)",
+      "中度 I · 多停顿 (5.5s · 推荐)",
+      "中度 II · 清晰语速 (6.4s · 2.2词/s)",
     ];
     DATA.samples.forEach((s, idx) => {
       const btn = document.createElement("button");
@@ -1296,13 +1296,32 @@
     }
   }
 
+  function getCurDlgPack() {
+    return DIALOGUE.scenarios[curDlgScenario];
+  }
+
+  function selectDialogueScenario(scKey) {
+    stopAllDialogues();
+    curDlgScenario = scKey;
+    dlgState.freeze_collision.t = 0;
+    dlgState.physio_alternating.t = 0;
+    document.querySelectorAll("#dlgScenarioPills .sample-pill").forEach((b) => {
+      b.classList.toggle("active", b.getAttribute("data-sc") === scKey);
+    });
+    const pack = getCurDlgPack();
+    $("dlgFoTitle").textContent = pack.freeze_collision.subtitle;
+    $("dlgPdTitle").textContent = pack.physio_alternating.subtitle;
+    renderDialogueView("freeze_collision", 0);
+    renderDialogueView("physio_alternating", 0);
+  }
+
   async function playDialogue(key, fromSec) {
     pausePlayback();
     const other = key === "freeze_collision" ? "physio_alternating" : "freeze_collision";
     stopDialogue(other);
     stopDialogue(key);
 
-    const sc = DIALOGUE[key];
+    const sc = getCurDlgPack()[key];
     const st = dlgState[key];
     const startAt = (typeof fromSec === "number")
       ? Math.max(0, Math.min(sc.total_sec - 0.1, fromSec))
@@ -1363,7 +1382,7 @@
   }
 
   function renderDialogueView(key, curT) {
-    const sc = DIALOGUE[key];
+    const sc = getCurDlgPack()[key];
     const isFo = key === "freeze_collision";
     const canvas = isFo ? $("dlgFoCanvas") : $("dlgPdCanvas");
     const timeEl = isFo ? $("dlgFoTime") : $("dlgPdTime");
@@ -1491,6 +1510,9 @@
   }
 
   function bindDialogueEvents() {
+    document.querySelectorAll("#dlgScenarioPills .sample-pill").forEach((btn) => {
+      btn.addEventListener("click", () => selectDialogueScenario(btn.getAttribute("data-sc")));
+    });
     $("dlgFoPlayBtn").addEventListener("click", () => {
       if (dlgState.freeze_collision.playing) stopDialogue("freeze_collision");
       else playDialogue("freeze_collision");
@@ -1507,7 +1529,7 @@
         const rect = ev.target.getBoundingClientRect();
         const padL = 54, padR = 12;
         const frac = Math.max(0, Math.min(1, (ev.clientX - rect.left - padL) / (rect.width - padL - padR)));
-        const targetT = frac * DIALOGUE[key].total_sec;
+        const targetT = frac * getCurDlgPack()[key].total_sec;
         playDialogue(key, targetT);
       });
     });
@@ -1628,8 +1650,7 @@
     initProbeToggles();
     bindEvents();
     bindDialogueEvents();
-    renderDialogueView("freeze_collision", 0);
-    renderDialogueView("physio_alternating", 0);
+    selectDialogueScenario(curDlgScenario);
     loadAudioForCurrent(false);
     drawAccuracyChart();
     drawProbingA();

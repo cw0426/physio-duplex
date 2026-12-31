@@ -853,6 +853,18 @@ body {
 }
 
 /* Dual-Track Full-Duplex Dialogue Arena */
+.dlg-scenario-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 16px;
+  box-shadow: var(--shadow);
+}
 .dialogue-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
