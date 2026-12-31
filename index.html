@@ -16,6 +16,7 @@
         <span class="brand-tag">Interactive Demo</span>
       </a>
       <nav class="nav-links">
+        <a href="#dialogue">双轨交替对话</a>
         <a href="#simulator">边听边转写演示</a>
         <a href="#benchmarks">准确率与模型对比</a>
         <a href="#gallery">五级严重度对比</a>
@@ -58,6 +59,57 @@
             <div class="kpi-delta">较顶层切分 <strong>-4.63 / -7.39 pp</strong> · 单块 0.040 ms</div>
           </div>
         </div>
+      </div>
+    </section>
+
+    <!-- Section 0: Dual-Track Alternating Full-Duplex Dialogue Arena -->
+    <section id="dialogue" class="section section-alt">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <span class="section-kicker">DUAL-TRACK FULL-DUPLEX DIALOGUE</span>
+            <h2>全双工双轨交替对话演示（抢话撞车 vs. 礼貌交替）</h2>
+            <p class="section-desc">
+              亲耳对比患者语音轨与 AI 助手语音轨的实时交互：<strong>Freeze-Omni (L32)</strong> 在句中病理停顿处误触发抢话，与患者后半句直接重叠撞车；<strong>Physio-Duplex</strong> 在中重度与重度两轮连续对话中稳健保持停顿、零撞车自然交替发言。
+            </p>
+          </div>
+        </div>
+
+        <div class="dialogue-grid">
+          <!-- Left Card: Freeze-Omni Collision -->
+          <div class="panel-card dlg-card dlg-collision">
+            <div class="dlg-head">
+              <div>
+                <div class="dlg-badge dlg-badge-red">❌ Freeze-Omni (L32 顶层基线) · 抢话撞车</div>
+                <h3>句中停顿误插嘴，双轨语音重叠 1.4s</h3>
+              </div>
+              <div class="dlg-actions">
+                <button id="dlgFoPlayBtn" class="btn-danger-sm">▶ 试听抢话撞车</button>
+                <span id="dlgFoTime" class="dlg-time">0.0s / 13.0s</span>
+              </div>
+            </div>
+            <canvas id="dlgFoCanvas" class="viz-canvas" height="168"></canvas>
+            <div id="dlgFoChat" class="chat-stream"></div>
+          </div>
+
+          <!-- Right Card: Physio-Duplex Polite Alternating -->
+          <div class="panel-card dlg-card dlg-polite">
+            <div class="dlg-head">
+              <div>
+                <div class="dlg-badge dlg-badge-green">✅ Physio-Duplex (本文) · 两轮礼貌交替</div>
+                <h3>中重度 + 重度双轮交替，0 误抢话 · 0 撞车</h3>
+              </div>
+              <div class="dlg-actions">
+                <button id="dlgPdPlayBtn" class="btn-primary-sm">▶ 试听礼貌交替</button>
+                <span id="dlgPdTime" class="dlg-time">0.0s / 26.7s</span>
+              </div>
+            </div>
+            <canvas id="dlgPdCanvas" class="viz-canvas" height="168"></canvas>
+            <div id="dlgPdChat" class="chat-stream"></div>
+          </div>
+        </div>
+
+        <p class="dlg-footnote">AI 助手语音轨由 TTS 按各模型真实触发时刻实时驱动合成。</p>
       </div>
     </section>
 

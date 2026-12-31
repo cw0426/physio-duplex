@@ -30,6 +30,7 @@
   ];
 
   let DATA = null;
+  let DIALOGUE = null;
   let curSampleIdx = 3; // default: utt_02915 (moderate-severe flagship)
   let noiseMode = "clean"; // 'clean' | 'noisy'
   let isPlaying = false;
@@ -40,6 +41,14 @@
   let prevFoCutsShown = -1;
   let prevPdFlushed = false;
   const audioBlobCache = new Map();
+
+  // Dual-Track Full-Duplex Dialogue Engine (Web Audio API)
+  let dlgCtx = null;
+  const dlgBufCache = new Map();
+  const dlgState = {
+    freeze_collision: { playing: false, t: 0, startCtxT: 0, startOffset: 0, nodes: [], raf: null },
+    physio_alternating: { playing: false, t: 0, startCtxT: 0, startOffset: 0, nodes: [], raf: null },
+  };
 
   const $ = (id) => document.getElementById(id);
 
@@ -261,6 +270,7 @@
   }
 
   function startPlayback() {
+    stopAllDialogues();
     const audio = $("audioPlayer");
     if (audio.ended || audio.currentTime >= getCurSample().duration_full - 0.05) {
       audio.currentTime = 0;
@@ -1240,6 +1250,270 @@
   }
 
   // =========================================================================
+  // Dual-Track Full-Duplex Dialogue Arena (Web Audio Synchronized Mixer)
+  // =========================================================================
+  function getDlgAudioCtx() {
+    if (!dlgCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      dlgCtx = new AC();
+    }
+    if (dlgCtx.state === "suspended") dlgCtx.resume();
+    return dlgCtx;
+  }
+
+  async function loadAudioBuffer(url) {
+    if (dlgBufCache.has(url)) return dlgBufCache.get(url);
+    const ctx = getDlgAudioCtx();
+    const resp = await fetch(url);
+    const arr = await resp.arrayBuffer();
+    const buf = await ctx.decodeAudioData(arr);
+    dlgBufCache.set(url, buf);
+    return buf;
+  }
+
+  function stopDialogue(key) {
+    const st = dlgState[key];
+    if (!st) return;
+    st.playing = false;
+    if (st.raf) { cancelAnimationFrame(st.raf); st.raf = null; }
+    st.nodes.forEach((n) => { try { n.stop(); } catch (_) {} });
+    st.nodes = [];
+    updateDialogueButton(key);
+  }
+
+  function stopAllDialogues() {
+    stopDialogue("freeze_collision");
+    stopDialogue("physio_alternating");
+  }
+
+  function updateDialogueButton(key) {
+    const btn = key === "freeze_collision" ? $("dlgFoPlayBtn") : $("dlgPdPlayBtn");
+    const st = dlgState[key];
+    if (key === "freeze_collision") {
+      btn.textContent = st.playing ? "⏸ 暂停试听" : "▶ 试听抢话撞车";
+    } else {
+      btn.textContent = st.playing ? "⏸ 暂停试听" : "▶ 试听礼貌交替";
+    }
+  }
+
+  async function playDialogue(key, fromSec) {
+    pausePlayback();
+    const other = key === "freeze_collision" ? "physio_alternating" : "freeze_collision";
+    stopDialogue(other);
+    stopDialogue(key);
+
+    const sc = DIALOGUE[key];
+    const st = dlgState[key];
+    const startAt = (typeof fromSec === "number")
+      ? Math.max(0, Math.min(sc.total_sec - 0.1, fromSec))
+      : (st.t >= sc.total_sec - 0.15 ? 0 : st.t);
+
+    const ctx = getDlgAudioCtx();
+    const urls = [...sc.user_clips.map((c) => c.src), ...sc.ai_clips.map((c) => c.src)];
+    await Promise.all(urls.map((u) => loadAudioBuffer(u)));
+
+    const now = ctx.currentTime + 0.04;
+    const nodes = [];
+
+    function scheduleClip(src, clipStart, clipDur, gainVal) {
+      const buf = dlgBufCache.get(src);
+      if (!buf) return;
+      const playDur = Math.min(clipDur || buf.duration, buf.duration);
+      const clipEnd = clipStart + playDur;
+      if (clipEnd <= startAt) return;
+      const srcNode = ctx.createBufferSource();
+      srcNode.buffer = buf;
+      const gain = ctx.createGain();
+      gain.gain.value = gainVal;
+      srcNode.connect(gain);
+      gain.connect(ctx.destination);
+      if (startAt <= clipStart) {
+        srcNode.start(now + (clipStart - startAt), 0, playDur);
+      } else {
+        const offset = startAt - clipStart;
+        srcNode.start(now, offset, Math.max(0.02, playDur - offset));
+      }
+      nodes.push(srcNode);
+    }
+
+    sc.user_clips.forEach((c) => scheduleClip(c.src, c.start, c.trim_dur, 1.05));
+    sc.ai_clips.forEach((c) => scheduleClip(c.src, c.start, c.dur, 0.92));
+
+    st.nodes = nodes;
+    st.playing = true;
+    st.startCtxT = now;
+    st.startOffset = startAt;
+    st.t = startAt;
+    updateDialogueButton(key);
+
+    function tick() {
+      if (!st.playing) return;
+      const curT = st.startOffset + Math.max(0, ctx.currentTime - st.startCtxT);
+      if (curT >= sc.total_sec) {
+        st.t = sc.total_sec;
+        renderDialogueView(key, sc.total_sec);
+        stopDialogue(key);
+        return;
+      }
+      st.t = curT;
+      renderDialogueView(key, curT);
+      st.raf = requestAnimationFrame(tick);
+    }
+    st.raf = requestAnimationFrame(tick);
+  }
+
+  function renderDialogueView(key, curT) {
+    const sc = DIALOGUE[key];
+    const isFo = key === "freeze_collision";
+    const canvas = isFo ? $("dlgFoCanvas") : $("dlgPdCanvas");
+    const timeEl = isFo ? $("dlgFoTime") : $("dlgPdTime");
+    const chatEl = isFo ? $("dlgFoChat") : $("dlgPdChat");
+
+    timeEl.textContent = `${curT.toFixed(1)}s / ${sc.total_sec.toFixed(1)}s`;
+
+    // Draw Dual-Track Waveform Canvas
+    const { ctx, w, h } = setupHiDPI(canvas, 168);
+    ctx.clearRect(0, 0, w, h);
+    const padL = 54, padR = 12, padT = 16, padB = 22;
+    const plotW = w - padL - padR;
+    const tMax = sc.total_sec;
+    const xOf = (t) => padL + (Math.max(0, Math.min(tMax, t)) / tMax) * plotW;
+
+    const uY = padT, uH = 54;
+    const gap = 14;
+    const aY = uY + uH + gap, aH = 54;
+
+    ctx.fillStyle = "#fafcff";
+    ctx.fillRect(padL, uY, plotW, uH);
+    ctx.fillRect(padL, aY, plotW, aH);
+
+    // Pause bands (amber)
+    (sc.pause_bands || []).forEach(([p0, p1]) => {
+      const x0 = xOf(p0), x1 = xOf(p1);
+      ctx.fillStyle = "rgba(251, 191, 36, 0.24)";
+      ctx.fillRect(x0, uY, x1 - x0, uH);
+      if (!isFo) {
+        ctx.fillStyle = "rgba(251, 191, 36, 0.14)";
+        ctx.fillRect(x0, aY, x1 - x0, aH);
+      }
+    });
+
+    // Collision zones (red danger highlight across both tracks!)
+    (sc.collision_zones || []).forEach(([c0, c1]) => {
+      const x0 = xOf(c0), x1 = xOf(c1);
+      ctx.fillStyle = "rgba(239, 68, 68, 0.20)";
+      ctx.fillRect(x0, uY, x1 - x0, uH + gap + aH);
+      ctx.strokeStyle = "#dc2626";
+      ctx.lineWidth = 1.4;
+      ctx.strokeRect(x0, uY, x1 - x0, uH + gap + aH);
+      ctx.fillStyle = "#b91c1c";
+      ctx.font = "bold 10px Microsoft YaHei, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("💥 抢话撞车", (x0 + x1) / 2, uY + uH + gap - 3);
+      ctx.textAlign = "left";
+    });
+
+    // User track waveforms
+    const uMid = uY + uH / 2;
+    sc.user_clips.forEach((c) => {
+      const env = c.env;
+      const maxE = Math.max(0.05, ...env);
+      const nUse = Math.min(env.length, Math.round((c.trim_dur / c.full_dur) * env.length));
+      const bw = Math.max(1.2, (xOf(c.start + c.trim_dur) - xOf(c.start)) / Math.max(1, nUse) - 0.3);
+      for (let i = 0; i < nUse; i++) {
+        const tt = c.start + (i / nUse) * c.trim_dur;
+        const amp = (env[i] / maxE) * (uH * 0.43);
+        ctx.fillStyle = tt <= curT ? "#2563eb" : "#64748b";
+        ctx.fillRect(xOf(tt), uMid - amp, bw, amp * 2);
+      }
+    });
+
+    // AI track waveforms
+    const aMid = aY + aH / 2;
+    sc.ai_clips.forEach((c) => {
+      const env = c.env;
+      const maxE = Math.max(0.05, ...env);
+      const bw = Math.max(1.3, (xOf(c.start + c.dur) - xOf(c.start)) / env.length - 0.3);
+      for (let i = 0; i < env.length; i++) {
+        const tt = c.start + (i / env.length) * c.dur;
+        const amp = (env[i] / maxE) * (aH * 0.42);
+        const col = isFo ? (tt <= curT ? "#dc2626" : "#f87171") : (tt <= curT ? "#059669" : "#34d399");
+        ctx.fillStyle = col;
+        ctx.fillRect(xOf(tt), aMid - amp, bw, amp * 2);
+      }
+    });
+
+    // Clean handoff vertical markers for Physio-Duplex
+    (sc.handoff_points || []).forEach((hp) => {
+      const hx = xOf(hp.t);
+      ctx.save(); ctx.setLineDash([4, 3]); ctx.strokeStyle = "#059669"; ctx.lineWidth = 1.3;
+      ctx.beginPath(); ctx.moveTo(hx, uY); ctx.lineTo(hx, aY + aH); ctx.stroke();
+      ctx.restore();
+    });
+
+    // Labels
+    ctx.fillStyle = "#1d4ed8"; ctx.font = "bold 11px Microsoft YaHei, sans-serif";
+    ctx.fillText("患者轨", 6, uMid + 4);
+    ctx.fillStyle = isFo ? "#b91c1c" : "#047857";
+    ctx.fillText("AI 轨", 6, aMid + 4);
+
+    // Borders & time axis
+    ctx.strokeStyle = "#cbd5e1"; ctx.lineWidth = 1;
+    ctx.strokeRect(padL, uY, plotW, uH);
+    ctx.strokeRect(padL, aY, plotW, aH);
+
+    const stepS = tMax > 18 ? 5 : 2;
+    ctx.fillStyle = "#64748b"; ctx.font = "10px sans-serif"; ctx.textAlign = "center";
+    for (let t = 0; t <= tMax + 0.01; t += stepS) {
+      ctx.fillText(t.toFixed(0) + "s", xOf(t), h - 6);
+    }
+    ctx.textAlign = "left";
+
+    // Playhead
+    if (curT > 0.01) {
+      const px = xOf(curT);
+      ctx.strokeStyle = "#0f172a"; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(px, uY - 4); ctx.lineTo(px, aY + aH + 4); ctx.stroke();
+    }
+
+    // Live chat bubbles highlight
+    const showAll = curT <= 0.01 && !dlgState[key].playing;
+    chatEl.innerHTML = sc.events.map((ev) => {
+      const cls = ev.role === "user" ? "chat-user"
+        : ev.role === "user_err" ? "chat-user-err"
+        : ev.role === "ai_err" ? "chat-ai-err" : "chat-ai-ok";
+      const reached = showAll || curT >= ev.t;
+      return `<div class="chat-bubble ${cls} ${reached ? "active-now" : "dim"}">
+        <span class="chat-tag">${ev.tag}</span>
+        <span class="chat-txt">${escapeHtml(ev.text)}</span>
+      </div>`;
+    }).join("");
+  }
+
+  function bindDialogueEvents() {
+    $("dlgFoPlayBtn").addEventListener("click", () => {
+      if (dlgState.freeze_collision.playing) stopDialogue("freeze_collision");
+      else playDialogue("freeze_collision");
+    });
+    $("dlgPdPlayBtn").addEventListener("click", () => {
+      if (dlgState.physio_alternating.playing) stopDialogue("physio_alternating");
+      else playDialogue("physio_alternating");
+    });
+    [
+      { id: "dlgFoCanvas", key: "freeze_collision" },
+      { id: "dlgPdCanvas", key: "physio_alternating" },
+    ].forEach(({ id, key }) => {
+      $(id).addEventListener("click", (ev) => {
+        const rect = ev.target.getBoundingClientRect();
+        const padL = 54, padR = 12;
+        const frac = Math.max(0, Math.min(1, (ev.clientX - rect.left - padL) / (rect.width - padL - padR)));
+        const targetT = frac * DIALOGUE[key].total_sec;
+        playDialogue(key, targetT);
+      });
+    });
+  }
+
+  // =========================================================================
   // Event Wiring & Init
   // =========================================================================
   function bindEvents() {
@@ -1329,6 +1603,10 @@
       if (!DATA) return;
       const audio = $("audioPlayer");
       updateSimulationFrame(audio.currentTime, !hasStartedPlayback);
+      if (DIALOGUE) {
+        renderDialogueView("freeze_collision", dlgState.freeze_collision.t);
+        renderDialogueView("physio_alternating", dlgState.physio_alternating.t);
+      }
       drawAccuracyChart();
       drawWerSeverityChart();
       drawDumbbellChart();
@@ -1339,12 +1617,19 @@
   }
 
   async function boot() {
-    const resp = await fetch("assets/data/demo_bundle.json");
-    DATA = await resp.json();
+    const [resp1, resp2] = await Promise.all([
+      fetch("assets/data/demo_bundle.json"),
+      fetch("assets/data/dialogue_demo.json"),
+    ]);
+    DATA = await resp1.json();
+    DIALOGUE = await resp2.json();
     initSamplePills();
     populateTables();
     initProbeToggles();
     bindEvents();
+    bindDialogueEvents();
+    renderDialogueView("freeze_collision", 0);
+    renderDialogueView("physio_alternating", 0);
     loadAudioForCurrent(false);
     drawAccuracyChart();
     drawProbingA();
